@@ -22,6 +22,7 @@ class StorageAzureConfiguration;
 class StorageHDFSConfiguration;
 class StorageSFTPConfiguration;
 class StorageLocalConfiguration;
+class StorageMorphConfiguration;
 struct S3StorageSettings;
 struct AzureStorageSettings;
 struct HDFSStorageSettings;
@@ -128,6 +129,7 @@ using TableFunctionHDFS = TableFunctionObjectStorage<HDFSDefinition, StorageHDFS
 #if USE_SSH
 using TableFunctionSFTP = TableFunctionObjectStorage<SFTPDefinition, StorageSFTPConfiguration>;
 #endif
+using TableFunctionMorph = TableFunctionObjectStorage<MorphDefinition, StorageMorphConfiguration>;
 
 
 #if USE_AVRO

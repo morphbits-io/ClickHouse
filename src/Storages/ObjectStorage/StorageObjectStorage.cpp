@@ -1467,6 +1467,12 @@ SchemaCache & StorageObjectStorage::getSchemaCache(const ContextPtr & context, c
             context->getConfigRefSlow().getUInt("schema_inference_cache_max_elements_for_url", DEFAULT_SCHEMA_CACHE_ELEMENTS));
         return schema_cache;
     }
+    if (storage_engine_name == "morph")
+    {
+        static SchemaCache schema_cache(
+            context->getConfigRefSlow().getUInt("schema_inference_cache_max_elements_for_morph", DEFAULT_SCHEMA_CACHE_ELEMENTS));
+        return schema_cache;
+    }
     throw Exception(ErrorCodes::NOT_IMPLEMENTED, "Unsupported storage type: {}", storage_engine_name);
 }
 

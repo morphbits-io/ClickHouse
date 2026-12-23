@@ -14,6 +14,7 @@
 #include <Storages/ObjectStorage/Azure/Configuration.h>
 #include <Storages/ObjectStorage/DataLakes/DataLakeConfiguration.h>
 #include <Storages/ObjectStorage/HDFS/Configuration.h>
+#include <Storages/ObjectStorage/Morph/Configuration.h>
 #include <Storages/ObjectStorage/S3/Configuration.h>
 #include <Storages/ObjectStorage/S3/S3SecretArguments.h>
 #include <Storages/ObjectStorage/SFTP/Configuration.h>
@@ -48,6 +49,7 @@ namespace Setting
 {
     extern const SettingsBool write_full_path_in_iceberg_metadata;
     extern const SettingsBool enable_paimon_storage_engine;
+    extern const SettingsBool allow_experimental_morph_storage;
 }
 
 namespace DataLakeStorageSetting
@@ -1266,6 +1268,135 @@ The verification of the host key of the server, the authentication, the globs in
 }
 #endif
 
+static void registerStorageMorph(StorageFactory & factory)
+{
+    factory.registerStorage(MorphDefinition::storage_engine_name, [=](const StorageFactory::Arguments & args)
+    {
+        /// A table created before keeps loading without the setting.
+        if (isFreshDefinition(args.mode) && !args.getLocalContext()->getSettingsRef()[Setting::allow_experimental_morph_storage])
+            throw Exception(
+                ErrorCodes::SUPPORT_IS_DISABLED,
+                "Table engine `Morph` is experimental. Set `allow_experimental_morph_storage` setting to enable it");
+
+        auto configuration = std::make_shared<StorageMorphConfiguration>();
+        return createStorageObjectStorage(args, configuration);
+    },
+    morphSecretArguments(),
+    {
+        .supports_settings = true,
+        .supports_sort_order = true,
+        .supports_schema_inference = true,
+        .source_access_type = AccessTypeObjects::Source::URL,
+        .named_collection_argument = true,
+        .has_builtin_setting_fn = StorageObjectStorageSettings::hasBuiltin,
+    },
+    Documentation{
+        .description = R"DOCS_MD(
+The `Morph` engine reads Parquet files stored in a bucket of a Morph object storage. It is read-only.
+
+Morph stores an uploaded Parquet file as one object per row group, but serves it by its name as the file that was uploaded. ClickHouse reads the footer of a file, chooses the row groups and the columns that a query needs, and requests only their byte ranges.
+
+Only the files uploaded through the Parquet API of Morph (`POST /api/v1/buckets/{bucket}/parquets`) are visible. A Parquet file uploaded as an ordinary object is not.
+
+<Info>
+This is an experimental feature that may change in backwards-incompatible ways in future releases.
+Enable the `Morph` table engine and the `morph` table function with the setting `allow_experimental_morph_storage`:
+
+`SET allow_experimental_morph_storage = 1`.
+</Info>
+
+## Creating a table {#creating-a-table}
+
+```sql
+CREATE TABLE [IF NOT EXISTS] [db.]table_name
+(
+    name1 type1,
+    name2 type2,
+    ...
+) ENGINE = Morph({bucket, token[, path[, format[, compression_method]]] | named_collection[, option=value [,..]]})
+[SETTINGS name = value, ...]
+```
+
+The structure of the table can be omitted: it is then taken from the files.
+
+**Engine parameters**
+
+- `bucket` — The name of the bucket.
+- `token` — The token that is sent to Morph in the `Authorization` header. It is not shown in `SHOW CREATE TABLE` and in the logs.
+- `path` — The name of a file, or a pattern with globs (`*`, `**`, `?`, `{a,b}`) over the names of the files. Without it, all the files of the bucket are read, as with `**`.
+- `format` — The [format](/reference/formats/index#formats-overview) of the files, `Parquet`. With `auto` or without it, the format is detected by the names of the files, or by their contents if the names do not tell it.
+- `compression_method` — The compression of the files. `auto` by default.
+
+With a named collection, the keys are `bucket`, `token`, `endpoint`, `path`, `format`, `compression_method` and `structure`.
+
+## The endpoint {#the-endpoint}
+
+The address of the Morph server is taken from the `endpoint` key of a named collection, or from the server configuration:
+
+```xml
+<clickhouse>
+    <morph_object_storage>
+        <endpoint>https://morph.example.com/api</endpoint>
+    </morph_object_storage>
+</clickhouse>
+```
+
+The address includes the `/api` path. There is no built-in endpoint. If neither is set, creating a table fails. The endpoint is checked against the remote host filter (`remote_url_allow_hosts`), and the `Authorization` header against `http_forbid_headers`.
+
+## Usage example {#usage-example}
+
+```sql
+SET allow_experimental_morph_storage = 1;
+
+CREATE TABLE hits ENGINE = Morph('analytics', '<token>', 'hits.parquet');
+
+SELECT count() FROM hits WHERE CounterID = 62;
+```
+
+With a named collection:
+
+```sql
+CREATE NAMED COLLECTION morph_analytics AS
+    bucket = 'analytics',
+    token = '<token>',
+    endpoint = 'https://morph.example.com/api';
+
+CREATE TABLE events ENGINE = Morph(morph_analytics, path = 'events/2026-*.parquet');
+```
+
+A table reads the named collection when it is loaded. After the token is changed with `ALTER NAMED COLLECTION`, reload the table to use the new one:
+
+```sql
+ALTER NAMED COLLECTION morph_analytics SET token = '<new token>';
+DETACH TABLE events;
+ATTACH TABLE events;
+```
+
+## Virtual columns {#virtual-columns}
+
+- `_path` — The name of the file with the bucket. Type: `LowCardinality(String)`.
+- `_file` — The name of the file without directories. Type: `LowCardinality(String)`.
+- `_size` — The size of the file in bytes. Type: `Nullable(UInt64)`.
+
+## Settings {#settings}
+
+- `morph_skip_empty_files` — Skip empty files. Enabled by default.
+- `morph_throw_on_zero_files_match` — Throw an exception if no file matches the path. Disabled by default.
+- `morph_ignore_file_doesnt_exist` — Return no rows if a file that is read by its name does not exist. Disabled by default.
+- `schema_inference_use_cache_for_morph` — Use the cache of inferred schemas. The number of its entries is set by `schema_inference_cache_max_elements_for_morph` in the server configuration.
+- `http_connection_timeout`, `http_receive_timeout`, `http_max_tries` and the other HTTP settings apply to the requests to Morph.
+
+## Limitations {#limitations}
+
+- The engine is read-only: `INSERT` is not supported.
+- If some storage nodes of Morph do not answer, the listing of the files is incomplete, and the query throws an exception.
+- A file is read with one stream. Row groups are still decoded in parallel, but a full scan of a large file uses fewer cores than a scan of many files.
+- Filters are applied by the Parquet reader, by the statistics of the row groups in the footer of each file. Files are not skipped without reading their footers, except by a filter on `_path` or `_file`.
+)DOCS_MD",
+        .syntax = "ENGINE = Morph('bucket', 'token'[, 'path'[, 'format'[, 'compression_method']]])",
+        .related = {"S3", "URL"}});
+}
+
 void registerStorageObjectStorage(StorageFactory & factory);
 void registerStorageObjectStorage(StorageFactory & factory)
 {
@@ -1284,6 +1415,7 @@ void registerStorageObjectStorage(StorageFactory & factory)
 #if USE_SSH
     registerStorageSFTP(factory);
 #endif
+    registerStorageMorph(factory);
     UNUSED(factory);
 }
 

@@ -1,0 +1,40 @@
+--- one file by its name
+10000	49995000
+--- files by a glob
+10000	174995000
+--- all the files, the listing has two pages
+20000	224990000	3
+1
+--- a filter
+b.parquet	12345	12345
+200
+--- a file that does not exist
+FILE_DOESNT_EXIST
+0
+--- no file matches
+0
+FILE_DOESNT_EXIST
+--- an incomplete listing
+RECEIVED_ERROR_FROM_REMOTE_IO_SERVER
+--- the columns cache
+49995000
+49995000
+1
+--- the table engine
+10000	10000	24999
+--- the files are read, and every request had the token
+1	0
+--- the token is not shown
+0
+0
+[HIDDEN]
+BAD_ARGUMENTS
+0
+--- an unknown key of a named collection
+BAD_ARGUMENTS
+--- a wrong token
+1
+--- the experimental setting
+SUPPORT_IS_DISABLED
+SUPPORT_IS_DISABLED
+10000

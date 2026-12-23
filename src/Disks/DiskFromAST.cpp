@@ -591,6 +591,7 @@ std::optional<AccessTypeObjects::Source> getSourceOfObjectStorage(ObjectStorageT
             return AccessTypeObjects::Source::SFTP;
         case ObjectStorageType::None:
         case ObjectStorageType::Local:
+        case ObjectStorageType::Morph:
         case ObjectStorageType::Max:
             break;
     }

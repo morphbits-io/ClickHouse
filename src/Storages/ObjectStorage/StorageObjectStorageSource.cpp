@@ -404,6 +404,7 @@ namespace
     /// connection carries only the endpoint, the credentials and the ETag hash, so it cannot serve reads that rely on
     /// anything else:
     /// - `Web`: it has only the first base URL, without the URL shard of the object and without the headers;
+    /// - `Morph`: it does not have the token, and it does not know the protocol;
     /// - `S3` with request headers (an `SSE-C` key, `Authorization`): they are not sent to the cache server;
     /// - `S3` with anonymous credentials (`NOSIGN`): the cache server would use its own credentials instead.
     /// `Azure` only if requested explicitly (`table_engine_read_through_distributed_cache = 1`), not by `auto`: the
@@ -428,6 +429,7 @@ namespace
             case ObjectStorageType::Azure:
                 return requested_explicitly;
             case ObjectStorageType::Web:
+            case ObjectStorageType::Morph:
                 return false;
             default:
                 return true;

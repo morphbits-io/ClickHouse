@@ -80,6 +80,8 @@ String DataSourceDescription::name() const
                     return "local_blob_storage";
                 case ObjectStorageType::Web:
                     return "web";
+                case ObjectStorageType::Morph:
+                    return "morph";
                 case ObjectStorageType::None:
                     return "none";
                 case ObjectStorageType::Max:

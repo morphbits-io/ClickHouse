@@ -846,6 +846,30 @@ Possible values:
 - 1 — `SELECT` returns empty result for empty file.
 )", 0, \
         {"24.11", false, true, "We hope it will provide better UX"}) \
+    DECLARE(Bool, morph_skip_empty_files, true, R"(
+Enables or disables skipping empty files in `Morph` engine tables and the `morph` table function.
+
+Possible values:
+- 0 — `SELECT` throws an exception if empty file is not compatible with requested format.
+- 1 — `SELECT` returns empty result for empty file.
+)", 0, \
+        {"27.1", true, true, "New setting."}) \
+    DECLARE(Bool, morph_throw_on_zero_files_match, false, R"(
+Throw an error if the listing of a Morph bucket matches no files of a `Morph` engine table or the `morph` table function.
+
+Possible values:
+- 1 — `SELECT` throws an exception.
+- 0 — `SELECT` returns empty result.
+)", 0, \
+        {"27.1", false, false, "New setting."}) \
+    DECLARE(Bool, morph_ignore_file_doesnt_exist, false, R"(
+Ignore absence of a file in a Morph bucket when a `Morph` engine table or the `morph` table function reads it by its name.
+
+Possible values:
+- 1 — `SELECT` returns empty result.
+- 0 — `SELECT` throws an exception.
+)", 0, \
+        {"27.1", false, false, "New setting."}) \
     DECLARE(Bool, s3_skip_hidden_files, false, R"(
 Enables or disables skipping hidden paths when listing files by glob in [S3](/reference/engines/table-engines/integrations/s3) engine tables: objects with a path segment starting with `_` or `.` below the non-glob prefix of the path. A segment containing `=` is a partition directory (such as `_p=1` for a partition column `_p`) and is not hidden. Hive-ecosystem writers (Hive, Spark, Trino) stage in-progress output and write marker objects under such paths (`_temporary/`, `.spark-staging-<id>/`, `_SUCCESS`), and reading them races with the writer's commit: the query can return uncommitted data or fail when the writer renames or deletes the staged object mid-read. Segments within the non-glob prefix are not checked. Tables with `partition_strategy = 'hive'` always skip hidden paths regardless of this setting.
 
@@ -9819,6 +9843,10 @@ Use cache in schema inference while using file table function
     DECLARE(Bool, schema_inference_use_cache_for_s3, true, R"(
 Use cache in schema inference while using s3 table function
 )", 0) \
+    DECLARE(Bool, schema_inference_use_cache_for_morph, true, R"(
+Use cache in schema inference while using morph table function
+)", 0, \
+        {"27.1", true, true, "New setting."}) \
     DECLARE(Bool, schema_inference_use_cache_for_azure, true, R"(
 Use cache in schema inference while using azure table function
 )", 0) \
@@ -12767,6 +12795,10 @@ When `send_logs_level` forwards stateless-worker task logs to the coordinator, e
 Enable the `MSSQL` table engine and the `mssql` table function for integration with Microsoft SQL Server.
 )", EXPERIMENTAL | FEATURE_GATE, \
         {"26.12", false, false, "New setting."}) \
+    DECLARE(Bool, allow_experimental_morph_storage, false, R"(
+Enable the `Morph` table engine and the `morph` table function, which read Parquet files from a Morph bucket.
+)", EXPERIMENTAL, \
+        {"27.1", false, false, "New setting."}) \
     DECLARE(Bool, enable_oracle, false, R"(
 Enable the `Oracle` table engine and the `oracle` table function for integration with Oracle Database.
 )", EXPERIMENTAL, \

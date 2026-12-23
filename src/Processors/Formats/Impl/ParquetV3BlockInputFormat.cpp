@@ -82,7 +82,10 @@ static std::optional<AccessTypeObjects::Source> getColumnsCacheSource(ObjectStor
         case ObjectStorageType::Azure: return AccessTypeObjects::Source::AZURE;
         case ObjectStorageType::HDFS: return AccessTypeObjects::Source::HDFS;
         case ObjectStorageType::SFTP: return AccessTypeObjects::Source::SFTP;
-        case ObjectStorageType::Web: return AccessTypeObjects::Source::URL;
+        /// The `Morph` engine and the `morph` table function are granted through the `URL` source.
+        case ObjectStorageType::Web:
+        case ObjectStorageType::Morph:
+            return AccessTypeObjects::Source::URL;
         case ObjectStorageType::Local: return AccessTypeObjects::Source::FILE;
         case ObjectStorageType::None:
         case ObjectStorageType::Max:

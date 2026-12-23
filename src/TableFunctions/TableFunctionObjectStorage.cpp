@@ -31,6 +31,7 @@
 #include <Storages/ObjectStorage/HDFS/Configuration.h>
 #include <Storages/ObjectStorage/Local/Configuration.h>
 #include <Storages/ObjectStorage/SFTP/Configuration.h>
+#include <Storages/ObjectStorage/Morph/Configuration.h>
 #include <Storages/ObjectStorage/S3/Configuration.h>
 #if USE_AWS_S3 && USE_GOOGLE_CLOUD
 #include <Storages/ObjectStorage/GCS/Configuration.h>
@@ -47,6 +48,7 @@ namespace DB
 
 namespace Setting
 {
+    extern const SettingsBool allow_experimental_morph_storage;
     extern const SettingsUInt64 allow_experimental_parallel_reading_from_replicas;
     extern const SettingsString cluster_for_parallel_replicas;
     extern const SettingsInt64 delta_lake_snapshot_end_version;
@@ -291,6 +293,15 @@ TableFunctionObjectStorage<Definition, Configuration, is_data_lake>::createEmpty
 template <typename Definition, typename Configuration, bool is_data_lake>
 void TableFunctionObjectStorage<Definition, Configuration, is_data_lake>::parseArguments(const ASTPtr & ast_function, ContextPtr context)
 {
+    /// Checked here, before anything is done with the arguments: resolving the structure already
+    /// sends requests to Morph. A stored definition (a table created `AS morph(...)`) keeps loading
+    /// without the setting.
+    if (std::string_view{Definition::name} == MorphDefinition::name && !arguments_from_stored_definition
+        && !context->getSettingsRef()[Setting::allow_experimental_morph_storage])
+        throw Exception(
+            ErrorCodes::SUPPORT_IS_DISABLED,
+            "Table function `morph` is experimental. Set `allow_experimental_morph_storage` setting to enable it");
+
     /// Clone ast function, because we can modify its arguments like removing headers.
     auto ast_copy = ast_function->clone();
     ASTs & args_func = ast_copy->children;
@@ -1816,6 +1827,58 @@ The servers that queries can connect to are restricted with [remote_url_allow_ho
         {.allow_readonly = false, .named_collection_argument = 0}
     );
 #endif
+    factory.registerFunction<TableFunctionObjectStorage<MorphDefinition, StorageMorphConfiguration>>(
+        {
+            .description = R"DOCS_MD(
+Reads Parquet files stored in a bucket of a Morph object storage. The table function is read-only.
+
+Morph stores an uploaded Parquet file as one object per row group, but serves it by its name as the file that was uploaded. ClickHouse reads the footer of a file, chooses the row groups and the columns that a query needs, and requests only their byte ranges.
+
+Only the files uploaded through the Parquet API of Morph (`POST /api/v1/buckets/{bucket}/parquets`) are visible. A Parquet file uploaded as an ordinary object is not.
+
+<Info>
+This is an experimental feature that may change in backwards-incompatible ways in future releases.
+Enable the `Morph` table engine and the `morph` table function with the setting `allow_experimental_morph_storage`:
+
+`SET allow_experimental_morph_storage = 1`.
+</Info>
+
+## Syntax {#syntax}
+
+```sql
+morph(bucket, token[, path[, format[, structure[, compression_method]]]])
+morph(named_collection[, option=value [,..]])
+```
+
+## Arguments {#arguments}
+
+- `bucket` — The name of the bucket.
+- `token` — The token that is sent to Morph in the `Authorization` header. It is not shown in the logs.
+- `path` — The name of a file, or a pattern with globs (`*`, `**`, `?`, `{a,b}`) over the names of the files. Without it, all the files of the bucket are read, as with `**`.
+- `format` — The [format](/reference/formats/index#formats-overview) of the files, `Parquet`. With `auto` or without it, the format is detected by the names of the files, or by their contents if the names do not tell it.
+- `structure` — The structure of the table, as `'column1 Type1, column2 Type2, ...'`. With `auto` or without it, the structure is taken from the files.
+- `compression_method` — The compression of the files. `auto` by default.
+
+The address of the Morph server is taken from the `endpoint` key of a named collection, or from `morph_object_storage.endpoint` in the server configuration. It includes the `/api` path. There is no built-in endpoint. See the [Morph](/reference/engines/table-engines/integrations/morph) table engine for the configuration, the virtual columns, the settings and the limitations.
+
+## Returned value {#returned_value}
+
+A table with the specified or detected structure for reading the files.
+)DOCS_MD",
+            .examples{
+            {
+                "A file by its name",
+                "SELECT count() FROM morph('analytics', '<token>', 'hits.parquet') WHERE CounterID = 62", ""
+            },
+            {
+                "Files by a pattern, through a named collection",
+                "SELECT _file, count() FROM morph(morph_analytics, path = 'events/2026-*.parquet') GROUP BY _file", ""
+            }},
+            .category = FunctionDocumentation::Category::TableFunction
+        },
+        morphSecretArguments(),
+        {.allow_readonly = false, .named_collection_argument = 0}
+    );
 }
 
 #if USE_AZURE_BLOB_STORAGE
@@ -1840,6 +1903,7 @@ template class TableFunctionObjectStorage<HDFSClusterDefinition, StorageHDFSConf
 template class TableFunctionObjectStorage<SFTPDefinition, StorageSFTPConfiguration>;
 template class TableFunctionObjectStorage<SFTPClusterDefinition, StorageSFTPConfiguration>;
 #endif
+template class TableFunctionObjectStorage<MorphDefinition, StorageMorphConfiguration>;
 
 #if USE_AVRO
 template class TableFunctionObjectStorage<IcebergLocalClusterDefinition, StorageLocalIcebergConfiguration, true>;

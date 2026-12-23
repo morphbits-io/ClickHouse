@@ -2811,6 +2811,7 @@ void ServerSettings::checkUnknownSettings(const Poco::Util::AbstractConfiguratio
         "distributed",
         "mqs",
         "kafka_consumer_hang",
+        "morph_object_storage",
         "iceberg_biglake_metadata_service_hosts",
 
         /// External bridges
@@ -2946,6 +2947,7 @@ void ServerSettings::checkUnknownSettings(const Poco::Util::AbstractConfiguratio
         "schema_inference_cache_max_elements_for_hdfs",
         "schema_inference_cache_max_elements_for_sftp",
         "schema_inference_cache_max_elements_for_local",
+        "schema_inference_cache_max_elements_for_morph",
 
         /// Config processing
         "include_from",

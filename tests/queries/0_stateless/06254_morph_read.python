@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""A mock of the Parquet API of a Morph server, for 06254_morph_read.sh.
+
+Serves the files of a directory as the uploaded Parquet files of one bucket:
+  GET  /v1/buckets/<bucket>/parquets?prefix=&cursor=&maxItems=   the listing, two files a page
+  GET  /v1/buckets/<bucket>/parquets/<name>                      the file, with `Range`
+  HEAD /v1/buckets/<bucket>/parquets/<name>
+  GET  /stats                                                    request counters, without a token
+
+Usage: 06254_morph_read.python <directory> <bucket> <token> <port file>
+"""
+
+import json
+import os
+import sys
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+DIRECTORY, BUCKET, TOKEN, PORT_FILE = sys.argv[1:5]
+PAGE_SIZE = 2
+PREFIX = f"/v1/buckets/{BUCKET}/parquets"
+
+stats = {"listings": 0, "listing_pages_with_cursor": 0, "reads": 0, "unauthorized": 0}
+stats_lock = threading.Lock()
+
+
+def count(name):
+    with stats_lock:
+        stats[name] += 1
+
+
+def all_files():
+    result = []
+    for root, _, names in os.walk(DIRECTORY):
+        for name in names:
+            path = os.path.join(root, name)
+            result.append((os.path.relpath(path, DIRECTORY), os.path.getsize(path)))
+    return sorted(result)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        pass
+
+    def reply(self, status, body=b"", headers=None, send_body=True):
+        self.send_response(status)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        if "Content-Length" not in (headers or {}):
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if send_body:
+            self.wfile.write(body)
+
+    def authorized(self):
+        if self.headers.get("Authorization") == f"Bearer {TOKEN}":
+            return True
+        count("unauthorized")
+        self.reply(401, b"Token is missing or invalid.")
+        return False
+
+    def listing(self, query):
+        count("listings")
+        prefix = query.get("prefix", [""])[0]
+        cursor = query.get("cursor", [""])[0]
+        limit = min(int(query.get("maxItems", [str(PAGE_SIZE)])[0]) or PAGE_SIZE, PAGE_SIZE)
+        if cursor:
+            count("listing_pages_with_cursor")
+
+        files = [f for f in all_files() if f[0].startswith(prefix)]
+        start = int(cursor) if cursor else 0
+        page = files[start : start + limit]
+        # As if some storage nodes did not answer: the files that they have are not listed.
+        if prefix.startswith("incomplete/"):
+            self.reply(200, b'{"objects": [], "incomplete": true}', {"Content-Type": "application/json"})
+            return
+        response = {
+            "objects": [
+                {"objectId": f"id-of-{name}-{size}", "attributes": {"FilePath": name, "ParquetFileSize": str(size)}}
+                for name, size in page
+            ]
+        }
+        if start + limit < len(files):
+            response["cursor"] = str(start + limit)
+        self.reply(200, json.dumps(response).encode(), {"Content-Type": "application/json"})
+
+    def file(self, name, send_body):
+        path = os.path.normpath(os.path.join(DIRECTORY, name))
+        if not path.startswith(DIRECTORY + os.sep) or not os.path.isfile(path):
+            self.reply(404, b"Object not found.")
+            return
+
+        size = os.path.getsize(path)
+        headers = {"Content-Type": "application/vnd.apache.parquet", "Accept-Ranges": "bytes"}
+        range_header = self.headers.get("Range")
+        if send_body:
+            count("reads")
+
+        start, end, status = 0, size - 1, 200
+        if range_header:
+            left, right = range_header[len("bytes=") :].split("-", 1)
+            if left == "":
+                start = max(size - int(right), 0)
+            else:
+                start = int(left)
+                if right != "":
+                    end = min(int(right), size - 1)
+            if start >= size:
+                self.reply(416, b"Requested range is not satisfiable.", {"Content-Range": f"bytes */{size}"})
+                return
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+
+        headers["Content-Length"] = str(end - start + 1)
+        body = b""
+        if send_body:
+            with open(path, "rb") as f:
+                f.seek(start)
+                body = f.read(end - start + 1)
+        self.reply(status, body, headers, send_body)
+
+    def handle_request(self, send_body):
+        url = urllib.parse.urlsplit(self.path)
+        path = urllib.parse.unquote(url.path)
+
+        if path == "/stats":
+            with stats_lock:
+                body = json.dumps(stats, sort_keys=True).encode()
+            self.reply(200, body, {"Content-Type": "application/json"})
+            return
+
+        if not self.authorized():
+            return
+
+        if path == PREFIX:
+            self.listing(urllib.parse.parse_qs(url.query))
+        elif path.startswith(PREFIX + "/"):
+            self.file(path[len(PREFIX) + 1 :], send_body)
+        else:
+            self.reply(404, b"Not found.")
+
+    def do_GET(self):
+        self.handle_request(send_body=True)
+
+    def do_HEAD(self):
+        self.handle_request(send_body=False)
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    with open(PORT_FILE + ".tmp", "w") as f:
+        f.write(str(server.server_address[1]))
+    os.rename(PORT_FILE + ".tmp", PORT_FILE)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
